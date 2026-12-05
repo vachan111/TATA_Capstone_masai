@@ -1,242 +1,384 @@
-# TATA_Capstone_masai
+# TATA Capstone Project – Subscriber Churn Prediction
 
-# TATA Capstone Project
+## 1. Project Overview
 
-## Part A — Data Preparation and SQL Analysis
+This project analyses TATA Play subscriber data to identify customers who are likely to churn. It uses data auditing, data cleaning, SQL analysis, machine learning, model evaluation, and business cost optimisation.
 
-### 1. Project Setup and Data Generation
+The objective is to help the retention team identify high-risk subscribers and prioritise proactive retention calls and offers.
 
-- Set up the project environment using Python and a virtual environment.
-- Generated the raw datasets required for the project.
-- Preserved the original raw CSV files without modification.
+**Project objective:** Predict whether a subscriber will churn in April 2026 using information available as of 31 March 2026.
 
-### 2. Raw Data Audit
+**Target variable:** `churned`
 
-Audited the raw datasets to identify missing values, duplicate records, inconsistent categories, invalid values and data type issues.
+- `1` = Subscriber churned
+- `0` = Subscriber did not churn
 
-| Dataset | Original rows | Key audit findings |
-|---|---:|---|
-| Subscribers | 2,415 | 15 duplicate rows, 99 blank ages, 6 invalid ages, 116 blank payment modes |
-| Recharges | 13,055 | 60 duplicate rows, 366 invalid recharge amounts, 6 status spellings, 10 unmatched subscriber IDs |
-| Plans | 6 | Audited for data quality |
+**Business context:**
 
-### 3. Subscriber Data Cleaning
+- Cost of missing a subscriber who churns (False Negative): INR 1,200
+- Cost of unnecessarily offering a retention incentive (False Positive): INR 300
 
-Cleaned the subscriber dataset using Python and Pandas.
+The model is evaluated using both classification metrics and business cost.
 
-- Removed 15 duplicate rows, retaining 2,400 unique subscriber records.
-- Standardised city names, including Bangalore to Bengaluru, Bombay to Mumbai and Madras to Chennai.
-- Standardised auto-renew values into Yes and No.
-- Replaced invalid ages outside the 10–100 range with missing values.
-- Handled missing age and payment-mode values.
-- Saved the cleaned dataset as `data/processed/subscribers_clean.csv`.
+---
 
-**Final subscriber statistics:**
+# PART A – DATA PREPARATION AND SQL ANALYSIS
+
+## 2. Project Setup and Dataset
+
+The project uses the following raw CSV files:
+
+- `subscribers.csv`
+- `recharges.csv`
+- `plans.csv`
+- `tickets.csv`
+- `policy_eval.csv`
+- `few_shot_examples.csv`
+
+The original raw datasets were preserved without modification.
+
+## 3. Data Audit
+
+The raw datasets were audited to identify duplicate records, missing values, invalid values, inconsistent categories, and data quality issues.
+
+### Subscribers dataset
+
+| Audit item | Result |
+|---|---:|
+| Total rows | 2,415 |
+| Duplicate rows | 15 |
+| Distinct subscriber IDs | 2,400 |
+| Blank ages | 99 |
+| Ages outside 10–100 | 6 |
+| Blank payment modes | 116 |
+| Raw city spellings | 22 |
+| Auto-renew spellings | 6 |
+| Blank next-cycle recharge amounts | 516 |
+
+### Recharges dataset
+
+| Audit item | Result |
+|---|---:|
+| Total rows | 13,055 |
+| Duplicate rows | 60 |
+| Distinct recharge IDs | 12,995 |
+| Invalid/non-numeric recharge amounts | 366 |
+| Status spellings | 6 |
+| Recharge records with unmatched subscriber IDs | 10 |
+
+The audit identified data quality issues that needed to be resolved before analysis.
+
+## 4. Data Cleaning
+
+### Subscriber data cleaning
+
+The following operations were performed:
+
+1. Removed 15 duplicate subscriber records.
+2. Standardised city names:
+   - Bangalore → Bengaluru
+   - Bombay → Mumbai
+   - Madras → Chennai
+   - Calcutta → Kolkata
+   - New Delhi → Delhi
+   - Hyd → Hyderabad
+3. Standardised city names using consistent title case.
+4. Standardised `auto_renew` values into Yes and No.
+5. Replaced invalid ages outside the 10–100 range with missing values.
+6. Preserved missing values in age and payment mode rather than inventing values.
+
+**Final subscriber dataset:**
 
 | Metric | Result |
 |---|---:|
-| Clean subscriber records | 2,400 |
+| Final subscriber rows | 2,400 |
 | Missing ages | 104 |
 | Missing payment modes | 114 |
+| Auto-renew No | 1,355 |
+| Auto-renew Yes | 1,045 |
 | Churned subscribers | 514 |
-| Churn percentage | 21.42% |
+| Churn rate | 21.42% |
 
-### 4. Recharge Data Cleaning
+The cleaned subscriber data was saved as:
 
-Cleaned the recharge dataset using Python and Pandas.
+`Project/data/processed/subscribers_clean.csv`
 
-- Removed 60 duplicate rows.
-- Removed 10 records belonging to unknown subscribers.
-- Corrected 364 invalid recharge amounts using the subscriber's monthly recharge amount.
-- Standardised recharge status values.
-- Converted recharge dates into date format.
-- Saved the cleaned recharge dataset in `data/clean/recharges.csv`.
+### Recharge data cleaning
 
-**Final recharge statistics:**
+The following operations were performed:
+
+1. Removed 60 duplicate recharge records.
+2. Removed 10 records with unmatched subscriber IDs.
+3. Converted recharge amounts into numeric values.
+4. Repaired 364 invalid recharge amounts using the subscriber's monthly recharge amount.
+5. Standardised recharge statuses.
+6. Checked recharge dates for invalid values.
+
+**Final recharge dataset:**
 
 | Metric | Result |
 |---|---:|
-| Clean recharge records | 12,985 |
-| Invalid amounts corrected | 364 |
-| Missing recharge amounts remaining | 0 |
+| Final recharge rows | 12,985 |
+| Repaired recharge amounts | 364 |
+| Missing recharge amounts after cleaning | 0 |
 | Successful recharges | 11,442 |
 | Failed recharges | 1,422 |
 | Pending recharges | 121 |
+| Invalid dates | 0 |
 | Total successful recharge amount | INR 6,457,573 |
 
-The cleaned subscriber and plans tables were also stored in `data/clean/`.
+The cleaned files were saved in:
 
-### 5. Database Storage and SQL Analysis
+`Project/data/clean/`
 
-Stored the three cleaned datasets in a SQLite database named `data/tataplay.db`.
+The original raw CSV files were not modified.
 
-Tables created:
-- `subscribers`
-- `recharges`
-- `plans`
+## 5. SQLite Database and SQL Analysis
 
-Created and executed four SQL queries using Python and SQLite.
+The cleaned datasets were loaded into a SQLite database:
 
-**Q1: Revenue by Plan**
+`Project/data/tataplay.db`
 
-Calculated total revenue, average recharge amount and unique subscribers for each plan using INNER JOIN and aggregation.
+### Database table row counts
 
-**Q2: Subscribers Who Never Successfully Recharged**
+| Table | Rows |
+|---|---:|
+| subscribers | 2,400 |
+| recharges | 12,985 |
+| plans | 6 |
 
-Used LEFT JOIN to identify subscribers without successful recharge records.
+SQL queries were written in:
 
-- Subscribers identified: 76
-- Subscribers with zero tenure: 68
+`Project/sql/queries.sql`
 
-**Q3: Ranking Within Each City**
+They were executed using:
 
-Used SQL window functions:
+`Project/run_queries.py`
+
+### Q1. Revenue by plan
+
+Revenue was calculated by joining subscriber, recharge, and plan information and aggregating successful recharge amounts.
+
+| Plan | Successful recharge revenue (INR) | Average recharge (INR) | Recharge count |
+|---|---:|---:|---:|
+| Premium | 1,471,199 | 860.35 | 339 |
+| Standard | 1,323,622 | 492.60 | 559 |
+| Standard HD | 1,283,471 | 645.61 | 407 |
+| Premium Plus | 1,262,398 | 1,075.30 | 228 |
+| Basic | 782,554 | 326.61 | 493 |
+| Basic Lite | 334,329 | 224.83 | 298 |
+
+Premium generated the highest total successful recharge revenue, while Premium Plus had the highest average recharge amount.
+
+### Q2. Subscribers who never successfully recharged
+
+The query identified 76 subscribers who had never completed a successful recharge.
+
+An INNER JOIN was used to connect subscribers with successful recharge records. Subscribers without a successful recharge record were excluded from the joined result.
+
+Of the 76 subscribers identified, 68 had zero tenure.
+
+### Q3. Ranking subscribers by city
+
+The query used SQL window functions:
+
 - `RANK()`
 - `DENSE_RANK()`
 - `ROW_NUMBER()`
 
-Compared ranking results and identified top spenders within each city.
+The number of subscribers receiving rank 1 using RANK() in each city was:
 
-**Q4: Running Total**
+| City | Rank 1 count |
+|---|---:|
+| Bengaluru | 10 |
+| Chennai | 10 |
+| Delhi | 5 |
+| Hyderabad | 5 |
+| Kolkata | 2 |
+| Mumbai | 6 |
+| Pune | 4 |
 
-Used the `SUM() OVER()` window function to calculate the running successful recharge total for subscriber `TP00010`.
+`ROW_NUMBER()` assigns exactly one first-place row per city when ordered by the selected criteria and a tie-breaking identifier.
 
-- Successful recharge records: 5
-- Final running total: INR 2,490
+`RANK()` and `DENSE_RANK()` preserve ties, which is why multiple subscribers can receive rank 1.
 
-Verified the Q1 SQL results independently using Pandas GroupBy.
+For Kolkata, the first four results included:
+
+| Subscriber ID | Value | RANK | DENSE_RANK | ROW_NUMBER |
+|---|---:|---:|---:|---:|
+| TP00074 | 6,876 | 1 | 1 | 1 |
+| TP00917 | 6,876 | 1 | 1 | 2 |
+| TP00143 | 6,582 | 3 | 2 | 3 |
+| TP01355 | 6,582 | 3 | 2 | 4 |
+
+### Q4. Running total of successful recharges
+
+For subscriber `TP00010`, the query calculated a running total of successful recharge amounts using a SQL window function.
+
+The subscriber had five successful recharges, with a final running total of INR 2,490.
 
 ---
 
-## Part B — Churn Prediction You Can Trust
+# PART B – MACHINE LEARNING AND CHURN PREDICTION
 
-### Task 1: Problem Framing
+## 6. Task 1 – Problem Framing
 
-| Framing question | Answer |
-|---|---|
-| What decision will the prediction drive? | Identify subscribers likely to churn in April 2026 so the retention desk can contact them before they cancel. |
-| Who acts on the prediction, and what will they do differently? | The retention desk will prioritise high-risk subscribers for proactive calls and targeted retention offers. |
-| What is the exact target column? | `churned` |
-| Is the target a number, a category, or absent? | It is a category (binary classification): Yes or No. |
-| What does a wrong prediction cost? | Missing a subscriber who leaves costs INR 1,200 in lost revenue. Offering a retention deal to someone who would have stayed costs INR 300. |
+The business objective is to identify subscribers who are likely to churn in April 2026.
 
-### Class Balance
+The retention team can use the predictions to prioritise proactive calls, customer support, and retention offers.
 
-The cleaned subscriber dataset contains 2,400 subscribers.
+**Prediction target:** `churned`
+
+This is a binary classification problem:
+
+- Yes / 1: Churned
+- No / 0: Not churned
+
+### Class distribution
 
 | Class | Subscribers | Percentage |
 |---|---:|---:|
 | Churned | 514 | 21.42% |
 | Not churned | 1,886 | 78.58% |
-| **Total** | **2,400** | **100%** |
+| Total | 2,400 | 100% |
 
-The target variable is imbalanced because churned subscribers represent 21.42% of the dataset. Therefore, model evaluation should consider precision, recall and F1-score rather than relying only on accuracy.
+The dataset is imbalanced because the majority of subscribers did not churn.
 
-### Task 2: Modelling Table, Data Splitting and Leakage Detection
+The business costs used for model evaluation are:
 
-Created a modelling table using cleaned subscriber and recharge datasets, with a prediction cutoff date of 31 March 2026.
+- False Negative: INR 1,200
+- False Positive: INR 300
 
-**Recharge features created:**
+Missing a subscriber who is likely to churn is considered more expensive than making an unnecessary retention offer.
+
+## 7. Task 2 – Modelling Table, Data Split and Leakage
+
+A modelling table was created using cleaned subscriber and recharge data.
+
+The prediction cutoff date was 31 March 2026.
+
+### Recharge-based features
+
+The following features were engineered:
 
 - `n_success_6m`: Number of successful recharges in the previous six months.
 - `n_failed_6m`: Number of failed recharges in the previous six months.
-- `recency_days`: Number of days since the subscriber's most recent successful recharge.
+- `recency_days`: Days since the last successful recharge.
 
-Subscribers without recharge records were assigned zero for both recharge counts. Subscribers without a successful recharge retained missing recency values.
+Subscribers without recharge records were assigned zero for successful and failed recharge counts. Recency remained missing when no successful recharge was available.
 
-The final modelling table contained 2,400 rows and 20 columns.
+### Model input features
 
-**Selected prediction features:**
+**Numeric features (12):**
 
-- 12 numeric features, including tenure, age, recharge amounts, viewing hours, support calls and recharge behaviour.
-- 4 categorical features: city, plan ID, payment mode and auto-renew status.
+- tenure_months
+- age
+- add_on_count
+- monthly_recharge_inr
+- hours_watched_per_week
+- hd_hours_per_week
+- sports_hours_per_week
+- channels_watched
+- support_calls_90d
+- n_success_6m
+- n_failed_6m
+- recency_days
 
-**Train, validation and test split**
+**Categorical features (4):**
 
-Used stratified splitting with `random_state=42`.
+- city
+- plan_id
+- payment_mode
+- auto_renew
 
-| Dataset | Rows | Churned subscribers |
+### Train, validation and test split
+
+A stratified split was used to preserve the churn class distribution.
+
+| Dataset | Rows | Churners |
 |---|---:|---:|
 | Training | 1,440 | 308 |
 | Validation | 480 | 103 |
 | Test | 480 | 103 |
-| **Total** | **2,400** | **514** |
+| Total | 2,400 | 514 |
 
-The training dataset is used to fit models, the validation dataset is used for model selection and tuning, and the test dataset is reserved for final evaluation.
+The split used `random_state=42`.
 
-**Data Leakage Experiment**
+The test dataset was kept separate from model training and validation-based selection.
 
-Identified two columns that contain information unavailable or inappropriate at prediction time:
+### Data leakage investigation
+
+Two columns were identified as leakage risks because they would not be available at prediction time:
 
 - `closure_request_logged`
 - `next_cycle_recharge_inr`
 
-Compared Random Forest performance with and without these leakage columns.
+A Random Forest model was compared with and without these columns.
 
-| Experiment | Validation Accuracy | Churn F1 |
+| Model features | Accuracy | F1-score |
 |---|---:|---:|
-| With leakage columns | 0.983 | 0.961 |
-| Without leakage columns | 0.823 | 0.514 |
+| With leakage features | 0.983 | 0.961 |
+| Without leakage features | 0.823 | 0.514 |
 
-The extremely high performance with leakage is misleading because these columns contain information associated with the churn outcome that should not be available to the model at prediction time. Therefore, both columns were excluded from the normal prediction features to ensure realistic model evaluation.
+The unusually high performance with leakage features indicated that the model was using information unavailable at the actual prediction time.
 
-### Task 3: Preprocessing Without Data Leakage
+Both leakage columns were therefore excluded from the final modelling features.
 
-Created a preprocessing pipeline using Scikit-learn's `ColumnTransformer` and `Pipeline`.
+## 8. Task 3 – Data Preprocessing
 
-**Numeric preprocessing:**
-- Missing values were replaced using median imputation.
+A preprocessing pipeline was built using `ColumnTransformer` and `Pipeline`.
+
+### Numeric preprocessing
+
+- Missing values were filled using median imputation.
 - Numeric features were standardised using `StandardScaler`.
 
-**Categorical preprocessing:**
-- Missing values were replaced using the most frequent category.
-- Categorical features were transformed using `OneHotEncoder(handle_unknown="ignore")`.
+### Categorical preprocessing
 
-The preprocessing pipeline was fitted only on training data. The same fitted transformations were then applied to validation and test datasets.
+- Missing values were filled using the most frequent category.
+- Categorical features were encoded using `OneHotEncoder(handle_unknown="ignore")`.
 
-**Preprocessing results:**
+The preprocessing steps were fitted using training data only.
 
-| Dataset | Transformed shape |
-|---|---|
-| Training | 1,440 × 31 |
-| Validation | 480 × 31 |
-| Test | 480 × 31 |
+The transformed feature matrix contained 31 columns.
 
-**Learned training statistics:**
+Examples of learned preprocessing values:
+
+- Median age: 38.0
+- Mean tenure used by the scaler: approximately 22.65 months
+
+The fitted preprocessor was saved as:
+
+`Project/outputs/preprocessor.joblib`
+
+## 9. Task 4 – Baseline Models and Overfitting
+
+The following models were compared using the validation dataset.
+
+### Majority-class baseline
+
+The baseline predicted that every subscriber would stay.
 
 | Metric | Result |
 |---|---:|
-| Total transformed features | 31 |
-| Training median age | 38.0 |
-| Training mean tenure | 22.65 |
-| Missing values after transformation | 0 |
+| Accuracy | 0.785 |
+| F1-score | 0.000 |
 
-The preprocessing pipeline successfully transformed all three datasets without missing values. Fitting preprocessing only on training data prevents information leakage from validation and test datasets.
+The baseline achieved reasonable accuracy because most subscribers did not churn, but it failed to identify churners.
 
-The fitted preprocessor was saved as `outputs/preprocessor.joblib`.
+### Model comparison
 
-### Task 4: Baseline Models and Overfitting
+| Model | Training accuracy | Validation accuracy | Precision | Recall | F1-score |
+|---|---:|---:|---:|---:|---:|
+| Logistic Regression | — | 0.833 | 0.646 | 0.495 | 0.560 |
+| Decision Tree | 1.000 | 0.750 | 0.429 | 0.495 | 0.459 |
+| Random Forest | 1.000 | 0.823 | 0.625 | 0.437 | 0.514 |
 
-Evaluated multiple classification models using the training and validation datasets.
+### Decision Tree depth experiment
 
-**Model comparison**
+The Decision Tree was evaluated at different maximum depths.
 
-| Model | Validation Accuracy | Precision | Recall | Churn F1 |
-|---|---:|---:|---:|---:|
-| Majority baseline | 0.785 | — | — | 0.000 |
-| Logistic Regression | 0.833 | 0.646 | 0.495 | 0.560 |
-| Decision Tree | 0.750 | 0.429 | 0.495 | 0.459 |
-| Random Forest | 0.823 | 0.625 | 0.437 | 0.514 |
-
-The majority-class baseline predicted every subscriber as non-churn. Although it achieved 78.5% accuracy, its churn F1-score was zero because it failed to identify churners.
-
-Logistic Regression achieved the highest validation churn F1-score of 0.560 among the initial models.
-
-**Decision Tree Overfitting Experiment**
-
-Evaluated Decision Trees with maximum depths ranging from 1 to 10.
-
-| Maximum Depth | Training Accuracy | Validation Churn F1 |
+| Max depth | Training accuracy | Validation F1 |
 |---:|---:|---:|
 | 1 | 0.815 | 0.434 |
 | 2 | 0.832 | 0.413 |
@@ -249,24 +391,309 @@ Evaluated Decision Trees with maximum depths ranging from 1 to 10.
 | 9 | 0.944 | 0.468 |
 | 10 | 0.957 | 0.440 |
 
-The best validation churn F1-score was 0.545 at maximum depth 6.
+The training accuracy increased as tree depth increased, while validation F1 peaked at depth 6 and then declined.
 
-As tree depth increased, training accuracy continued to improve while validation F1 declined after depth 6. This indicates overfitting, where the decision tree learns specific patterns in the training data but generalises less effectively to unseen data.
+This indicates overfitting at greater tree depths.
 
-**Task 4 Conclusion**
+## 10. Task 5 – Cross-Validation and Hyperparameter Tuning
 
-Logistic Regression performed best among the initial classification models, while a Decision Tree with maximum depth 6 achieved the best result in the depth experiment. Further cross-validation and hyperparameter tuning will be used to improve model performance.
+Stratified 5-fold cross-validation was used for hyperparameter tuning.
+
+The scoring metric was F1-score.
+
+### Logistic Regression
+
+The parameter `C` was tested using:
+
+`[0.01, 0.1, 1, 10, 100]`
+
+Best parameter:
+
+- C = 100
+
+Cross-validation results:
+
+- Mean F1-score: 0.507
+- Standard deviation: 0.035
+
+### Random Forest
+
+The following parameters were tested:
+
+- `n_estimators`: 50, 100, 150
+- `max_depth`: 3, 4, 5, 6, 8
+- `max_features`: 3, 4, 5
+
+This resulted in 45 parameter combinations and 225 cross-validation fits.
+
+Best parameters:
+
+- `n_estimators`: 100
+- `max_depth`: 8
+- `max_features`: 5
+- `random_state`: 42
+
+Cross-validation results:
+
+- Mean F1-score: 0.439
+- Standard deviation: 0.061
+
+Logistic Regression achieved a higher mean cross-validation F1-score and lower variation across folds.
+
+The tuned models were then evaluated using validation data and business cost.
+
+## 11. Task 6 – Cost-Based Threshold Selection and Final Test Evaluation
+
+The default classification threshold of 0.50 was not assumed to be optimal.
+
+Instead, thresholds from 0.10 to 0.90 were evaluated using validation probabilities.
+
+The business cost formula was:
+
+**Total cost = (False Negatives × INR 1,200) + (False Positives × INR 300)**
+
+### Best validation thresholds
+
+| Model | Best threshold | Validation cost |
+|---|---:|---:|
+| Logistic Regression | 0.20 | INR 56,400 |
+| Random Forest | 0.30 | INR 53,100 |
+
+Random Forest was selected because it achieved the lowest validation business cost.
+
+### Final test evaluation
+
+The selected thresholds were applied to the test dataset.
+
+| Metric | Logistic Regression | Random Forest |
+|---|---:|---:|
+| Threshold | 0.20 | 0.30 |
+| True Negatives (TN) | 275 | 310 |
+| False Positives (FP) | 102 | 67 |
+| False Negatives (FN) | 17 | 29 |
+| True Positives (TP) | 86 | 74 |
+| Accuracy | 0.752 | 0.800 |
+| Precision | 0.457 | 0.525 |
+| Recall | 0.835 | 0.718 |
+| F1-score | 0.591 | 0.607 |
+| Test business cost | INR 51,000 | INR 54,900 |
+
+### Business strategy comparison
+
+The test dataset contained 103 churners and 377 non-churners.
+
+| Strategy | Business cost |
+|---|---:|
+| No action | INR 123,600 |
+| Offer everyone | INR 113,100 |
+| Selected Random Forest | INR 54,900 |
+
+The selected Random Forest model reduced business cost by approximately 55.6% compared with taking no action.
+
+Although Logistic Regression achieved a lower test cost and higher recall, model selection was based on validation cost, not test results.
+
+Random Forest was selected because it achieved the lowest validation cost and met the required test performance criteria:
+
+- Test cost below INR 74,160
+- Recall of at least 0.55
+- F1-score of at least 0.50
+
+## 12. Task 7 – Model Explainability, Persistence and Final Scoring
+
+### Random Forest feature importance
+
+The five most important features were:
+
+| Rank | Feature | Importance |
+|---:|---|---:|
+| 1 | support_calls_90d | 0.196122 |
+| 2 | recency_days | 0.090646 |
+| 3 | tenure_months | 0.081846 |
+| 4 | n_success_6m | 0.078591 |
+| 5 | hd_hours_per_week | 0.066802 |
+
+**Business interpretation:**
+
+The number of support calls in the previous 90 days was the strongest predictor of churn. Recent recharge behaviour and subscriber tenure were also important. This suggests that customer support activity and recharge engagement can help identify subscribers who may need retention attention.
+
+### Logistic Regression coefficient interpretation
+
+Selected coefficients:
+
+| Feature | Coefficient | Interpretation |
+|---|---:|---|
+| support_calls_90d | +1.074682 | More support calls are associated with higher churn probability. |
+| tenure_months | -0.511159 | Longer subscriber tenure is associated with lower churn probability. |
+| auto_renew_Yes | -1.323716 | Auto-renew enabled is associated with lower churn probability. |
+
+Positive coefficients increase the model's log-odds of churn, while negative coefficients decrease them, holding other encoded features constant.
+
+These are model associations and do not establish causation.
+
+### Model persistence
+
+The selected Random Forest pipeline was saved using Joblib:
+
+`Project/outputs/churn_model.joblib`
+
+The pipeline includes preprocessing and the trained classifier.
+
+The saved model was reloaded successfully.
+
+Verification results:
+
+- Probability predictions matched: True
+- Class predictions matched: True
+
+### Final test scoring
+
+The reloaded model generated predictions for all 480 test subscribers using a classification threshold of 0.30.
+
+The output file was saved as:
+
+`Project/outputs/test_scores.csv`
+
+The CSV contains:
+
+| Column | Description |
+|---|---|
+| subscriber_id | Subscriber identifier |
+| churn_probability | Predicted probability of churn |
+| churned | Predicted class using threshold 0.30 |
+
+Final scoring results:
+
+| Metric | Result |
+|---|---:|
+| Test subscribers scored | 480 |
+| Predicted churners | 141 |
+| Predicted non-churners | 339 |
+
+All Task 7 verification checks passed successfully.
 
 ---
 
-## Part B Progress
+# 13. Project Structure
 
-| Task | Description | Status |
-|---|---|---|
-| Task 1 | Problem framing | Completed |
-| Task 2 | Modelling table, data split and leakage detection | Completed |
-| Task 3 | Preprocessing without data leakage | Completed |
-| Task 4 | Baseline models and overfitting | Completed |
-| Task 5 | Cross-validation and hyperparameter tuning | Pending |
-| Task 6 | Cost-based threshold selection and final test evaluation | Pending |
-| Task 7 | Model explanation, persistence and scoring | Pending |
+```text
+TATA_Capstone_masai/
+│
+├── Project/
+│   │
+│   ├── data/
+│   │   ├── raw/
+│   │   │   ├── subscribers.csv
+│   │   │   ├── recharges.csv
+│   │   │   ├── plans.csv
+│   │   │   ├── tickets.csv
+│   │   │   ├── policy_eval.csv
+│   │   │   └── few_shot_examples.csv
+│   │   │
+│   │   ├── clean/
+│   │   │   ├── subscribers.csv
+│   │   │   ├── recharges.csv
+│   │   │   └── plans.csv
+│   │   │
+│   │   └── processed/
+│   │       ├── subscribers_clean.csv
+│   │       ├── modeling_table.csv
+│   │       ├── train.csv
+│   │       ├── validation.csv
+│   │       └── test.csv
+│   │
+│   ├── outputs/
+│   │   ├── preprocessor.joblib
+│   │   ├── churn_model.joblib
+│   │   └── test_scores.csv
+│   │
+│   ├── sql/
+│   │   └── queries.sql
+│   │
+│   ├── audit_raw.py
+│   ├── clean_subscribers.py
+│   ├── clean_recharges.py
+│   ├── run_queries.py
+│   ├── build_modeling_table.py
+│   ├── preprocess_data.py
+│   ├── compare_models.py
+│   ├── tune_models.py
+│   ├── evaluate_cost.py
+│   ├── finalize_model.py
+│   └── tataplay.db
+│
+└── README.md
+```
+
+---
+
+# 14. Technologies Used
+
+- Python
+- Pandas
+- NumPy
+- SQLite
+- SQL
+- Scikit-learn
+- Joblib
+- VS Code
+- GitHub
+
+## 15. How to Run the Project
+
+Run the Python scripts from the project root directory.
+
+### Install required libraries
+
+```powershell
+py -m pip install pandas numpy scikit-learn joblib
+```
+
+### Run the data audit and cleaning
+
+```powershell
+py Project/audit_raw.py
+py Project/clean_subscribers.py
+py Project/clean_recharges.py
+```
+
+### Run SQL analysis
+
+```powershell
+py Project/run_queries.py
+```
+
+### Run the machine learning workflow
+
+```powershell
+py Project/build_modeling_table.py
+py Project/preprocess_data.py
+py Project/compare_models.py
+py Project/tune_models.py
+py Project/evaluate_cost.py
+py Project/finalize_model.py
+```
+
+The modelling and evaluation scripts use the prepared datasets and generate the model and scoring outputs.
+
+---
+
+# 16. Final Conclusion
+
+This project demonstrates an end-to-end subscriber churn prediction workflow, beginning with raw data auditing and cleaning and progressing through SQL analysis, feature engineering, preprocessing, model comparison, cross-validation, threshold optimisation, explainability, and model persistence.
+
+The final selected model is a tuned Random Forest classifier with a probability threshold of 0.30.
+
+It achieved:
+
+- Validation business cost: INR 53,100
+- Test accuracy: 0.800
+- Test precision: 0.525
+- Test recall: 0.718
+- Test F1-score: 0.607
+- Test business cost: INR 54,900
+
+The model identifies subscribers who may be at risk of churn and provides a prioritisation tool for the retention team.
+
+The feature importance results indicate that support calls, recharge recency, tenure, and recharge activity are useful signals for identifying churn risk.
+
+**Overall, the project provides a data-driven approach to improving subscriber retention and reducing the potential financial impact of churn.**
