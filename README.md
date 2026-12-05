@@ -2,9 +2,9 @@
 
 ## 1. Project Overview
 
-This project analyses TATA Play subscriber data to identify customers who are likely to churn. It uses data auditing, data cleaning, SQL analysis, machine learning, customer segmentation, regression modelling, and business cost optimisation.
+This project analyses TATA Play subscriber data to identify customers who are likely to churn. It uses data auditing, data cleaning, SQL analysis, machine learning, customer segmentation, regression modelling, business cost optimisation, Large Language Models (LLMs), and Retrieval-Augmented Generation (RAG).
 
-The objective is to help the retention team identify high-risk subscribers, understand customer behaviour, estimate potential revenue at risk, and prioritise proactive retention calls and offers.
+The objective is to help the retention team identify high-risk subscribers, understand customer behaviour, estimate potential revenue at risk, classify customer support tickets, retrieve relevant policy information, and prioritise proactive retention calls and offers.
 
 **Project objective:** Predict whether a subscriber will churn in April 2026 using information available as of 31 March 2026.
 
@@ -18,7 +18,7 @@ The objective is to help the retention team identify high-risk subscribers, unde
 - Cost of missing a subscriber who churns (False Negative): INR 1,200
 - Cost of unnecessarily offering a retention incentive (False Positive): INR 300
 
-The model is evaluated using both classification metrics and business cost.
+The churn model is evaluated using both classification metrics and business cost.
 
 ---
 
@@ -889,7 +889,467 @@ The file contains 15 retention-priority records.
 
 ---
 
-# 17. Project Structure
+# PART D – LLM APPLICATIONS, TICKET AUTOMATION AND RAG
+
+## 17. Task 1 – LLM Client and API Reliability
+
+A reusable LLM client was developed to communicate with an offline mock LLM and an optional live API.
+
+The client is implemented in:
+
+- `Project/llm_client.py`
+- `Project/mock_llm.py`
+
+The default configuration uses the offline mock LLM, allowing the project to be tested without requiring an external API key.
+
+### Model configuration
+
+The configured model identifier is:
+
+`openai/gpt-4o-mini`
+
+The optional live API endpoint is:
+
+`https://openrouter.ai/api/v1/chat/completions`
+
+### Client functionality
+
+The LLM client supports:
+
+- Chat completion requests using a messages-based payload.
+- Model selection.
+- Temperature and maximum-token configuration.
+- Authorization headers.
+- Response extraction from the chat completion response.
+- Detection of token-limit truncation.
+- HTTP error handling.
+- Rate-limit retry handling.
+
+### Retry strategy
+
+HTTP 429 responses are handled using exponential backoff.
+
+The retry delays are:
+
+- First retry: 0.05 seconds
+- Second retry: 0.10 seconds
+- Third retry: 0.20 seconds
+
+The client makes up to four total attempts.
+
+HTTP 400, 401 and 404 errors are reported immediately rather than retried.
+
+### Client verification
+
+The client was tested using the offline mock.
+
+| Test | Result |
+|---|---|
+| Missing authentication | HTTP 401 |
+| Incorrect URL | HTTP 404 |
+| Token-limit truncation | Detected |
+| Conversation memory | Verified |
+| Rate-limit recovery | Successful |
+
+During the rate-limit test:
+
+- Successful requests: 30
+- Total calls to the mock POST method: 33
+- Rate-limited responses recovered: 3
+
+The client successfully recovered from all three simulated rate limits.
+
+**Optional live configuration:** Live mode requires an OpenRouter API key to be stored in the `OPENROUTER_API_KEY` environment variable and `LLM_MODE` to be set to `live`. The live API path is optional; the project verification was performed using the offline mock.
+
+## 18. Task 2 – Prompt Engineering and Ticket Classification
+
+The objective was to classify customer support tickets into predefined categories.
+
+The ticket categories are:
+
+- `billing`
+- `signal`
+- `plan_change`
+- `cancellation`
+- `other`
+
+The project used:
+
+- `Project/data/raw/tickets.csv`
+- `Project/data/raw/few_shot_examples.csv`
+- `Project/classify_tickets.py`
+
+Four tickets contained placeholder text (`...`) and were excluded from classification evaluation.
+
+Therefore, **146 readable tickets** were evaluated.
+
+### Prompting approaches
+
+Three prompting approaches were compared.
+
+**Weak prompting**
+
+A deliberately weak prompt was used to demonstrate the effect of insufficient output instructions.
+
+**Zero-shot prompting**
+
+The model was given the task and the allowed categories without labelled examples.
+
+**Few-shot prompting**
+
+The prompt included 13 labelled examples from the few-shot examples dataset.
+
+The few-shot prompt also explicitly instructed the model to return only one permitted category label.
+
+### Classification results
+
+| Prompting method | Valid labels | Correct predictions | Accuracy |
+|---|---:|---:|---:|
+| Weak | 0 / 146 | 0 / 146 | 0.00% |
+| Zero-shot | 146 / 146 | 123 / 146 | 84.25% |
+| Few-shot | 146 / 146 | 142 / 146 | 97.26% |
+
+Few-shot prompting achieved the best classification performance.
+
+It improved accuracy from 84.25% with zero-shot prompting to 97.26%.
+
+### Classification errors
+
+Four few-shot predictions were incorrect:
+
+| Ticket | Actual category | Predicted category | Observation |
+|---|---|---|---|
+| T0041 | plan_change | billing | The ticket mentioned a successful recharge but primarily requested a Premium plan change. |
+| T0094 | cancellation | signal | The customer wanted cancellation because of repeated picture freezing. |
+| T0110 | signal | cancellation | The ticket explicitly said the customer did not want to cancel but reported no signal. |
+| T0136 | signal | cancellation | The ticket reported a signal problem while requesting help. |
+
+These errors show that a classifier may focus on a secondary phrase rather than the customer's primary intent. Negation and intent-priority rules could improve classification further.
+
+The classification output was saved as:
+
+`Project/outputs/ticket_classification.csv`
+
+### Chain-of-thought prompting reflection
+
+Detailed reasoning instructions can be useful for complex, multi-step tasks where intermediate reasoning improves the quality of the final answer.
+
+For a straightforward single-label classification task, however, clear instructions, a restricted label set, and representative examples are generally sufficient. Requiring lengthy reasoning would add unnecessary output and could make the classification format less reliable.
+
+## 19. Task 3 – Structured Ticket Extraction with Pydantic
+
+The objective was to extract structured information from customer support tickets and validate the output using Pydantic.
+
+The implementation is in:
+
+`Project/extract_tickets.py`
+
+### Extraction schema
+
+A Pydantic model named `TicketRecord` was created with the following fields:
+
+| Field | Type | Validation |
+|---|---|---|
+| subscriber_id | Optional string | May be null |
+| category | Literal | Must be one of the permitted ticket categories |
+| urgency | Integer | Must be between 1 and 5 |
+| wants_refund | Boolean | Must be True or False |
+
+The extraction process used `PydanticOutputParser` and structured prompt instructions.
+
+### Validation and retry process
+
+The extraction workflow:
+
+1. Sends the ticket to the LLM with the required schema.
+2. Parses the returned response.
+3. Validates the extracted values using Pydantic.
+4. Sends a validation error back for correction when parsing fails.
+5. Retries extraction once.
+6. Marks records requiring further attention for manual review.
+
+### Pydantic validation demonstration
+
+The validation test confirmed that:
+
+- The string `"3"` was converted to the integer `3`.
+- An urgency value outside the permitted range produced a validation error.
+- An invalid category produced a literal validation error.
+
+### Extraction results
+
+| Result | Tickets |
+|---|---:|
+| Total tickets | 150 |
+| Valid on first attempt | 118 |
+| Recovered after retry | 28 |
+| Sent for manual review | 4 |
+
+The four placeholder tickets required manual review.
+
+The extraction results were saved as:
+
+`Project/outputs/ticket_extractions.jsonl`
+
+The JSONL output contains one structured record per ticket.
+
+## 20. Task 4 – Retrieval-Augmented Generation (RAG)
+
+A Retrieval-Augmented Generation pipeline was developed to answer customer questions using the provided policy documents.
+
+The implementation is in:
+
+`Project/rag_pipeline.py`
+
+### Policy documents
+
+The RAG system used five policy documents:
+
+- `cancellation_policy.txt`
+- `plan_change_policy.txt`
+- `recharge_and_refund_policy.txt`
+- `retention_offers_policy.txt`
+- `technical_support_policy.txt`
+
+### Document processing
+
+The policy documents were split into overlapping text chunks.
+
+The default chunk configuration was:
+
+- Chunk size: 400 characters
+- Chunk overlap: 60 characters
+
+The resulting document collection contained 13 chunks.
+
+### Embedding and vector database
+
+The embedding model used was:
+
+`all-MiniLM-L6-v2`
+
+The vector database was ChromaDB, configured for cosine-distance retrieval.
+
+The pipeline retrieved the top three chunks for each question.
+
+Similarity was calculated as:
+
+**Similarity = 1 − cosine distance**
+
+### Retrieval evaluation
+
+The evaluation dataset contained:
+
+- 16 total questions
+- 12 answerable questions
+- 4 unanswerable questions
+
+The RAG retrieval results were compared with a keyword-based retrieval baseline.
+
+| Metric | Result |
+|---|---:|
+| Policy documents | 5 |
+| Document chunks | 13 |
+| Answerable questions | 12 |
+| RAG top-1 retrieval accuracy | 12 / 12 |
+| RAG top-3 retrieval accuracy | 12 / 12 |
+| Keyword baseline top-1 accuracy | 9 / 12 |
+| Minimum similarity | 0.334 |
+| Maximum similarity | 0.6366 |
+| Mean similarity | 0.5135 |
+
+The embedding-based retrieval system achieved 100% top-1 accuracy on the 12 answerable evaluation questions, outperforming the keyword baseline.
+
+### Grounded answer generation
+
+The retrieved policy context was passed to the LLM to generate answers.
+
+The grounding threshold was set to 0.32.
+
+If the retrieved similarity was below the threshold, the system returned:
+
+> I don't have enough information in the provided policy documents to answer that question.
+
+The four unanswerable questions concerned:
+
+- Cricket World Cup
+- Paneer butter masala
+- Student discount
+- International roaming
+
+All four received the fallback response.
+
+All 12 answerable questions contained their expected policy facts in the grounded answers.
+
+### Chunk-size comparison
+
+A second retrieval experiment used smaller chunks:
+
+- Chunk size: 200 characters
+- Chunk overlap: 30 characters
+
+| Metric | Result |
+|---|---:|
+| Small chunks generated | 25 |
+| Top-3 retrieval hits | 12 / 12 |
+| Grounded answers | 8 / 12 |
+
+The smaller chunks retrieved all expected documents within the top three results, but fewer answers contained the expected fact in the generated response.
+
+This illustrates that retrieval quality and answer-grounding quality are related but are not identical.
+
+### Ungrounded answer comparison
+
+An ungrounded generation comparison was also performed.
+
+The mock LLM returned the same generic unsupported response across the 16 questions rather than a policy-grounded answer.
+
+This demonstrated the importance of retrieving relevant policy context before generating an answer. The experiment did not establish that the model confidently fabricated specific policy facts.
+
+The RAG evaluation results were saved as:
+
+`Project/outputs/rag_eval.csv`
+
+## 21. Task 5 – Retention Copilot
+
+The final task combined churn prediction, customer segmentation, SQL data retrieval, policy retrieval, structured output validation, and LLM-based recommendation generation into a Retention Copilot.
+
+The implementation is in:
+
+`Project/copilot.py`
+
+### Objective
+
+The Retention Copilot generates a retention brief for each subscriber in the revenue-at-risk priority list.
+
+Each brief includes:
+
+- Subscriber ID
+- Churn risk band
+- Relevant customer information
+- Customer segment
+- Retrieved retention policy context
+- Recommended retention action
+- Policy source
+
+### Shared feature engineering
+
+A reusable feature engineering module was created:
+
+`Project/features.py`
+
+It contains the common feature-building logic used by the churn modelling workflow and Retention Copilot.
+
+The module defines:
+
+- Prediction cutoff date: 31 March 2026
+- Twelve numeric model features
+- Four categorical model features
+- Six-month recharge feature calculations
+
+The Part B modelling-table workflow was updated to use this shared function.
+
+The updated modelling table retained the expected results:
+
+| Check | Result |
+|---|---:|
+| Modelling table rows | 2,400 |
+| Missing recency values | 76 |
+| Numeric features | 12 |
+| Categorical features | 4 |
+| Training rows | 1,440 |
+| Validation rows | 480 |
+| Test rows | 480 |
+
+The leakage experiment also retained its earlier results:
+
+| Model features | Accuracy | Churn F1 |
+|---|---:|---:|
+| With leakage | 0.983 | 0.961 |
+| Without leakage | 0.823 | 0.514 |
+
+### Subscriber information and risk bands
+
+The Copilot retrieves subscriber information and recharge activity from the SQLite database.
+
+It uses the saved churn model to verify churn probabilities and combines the results with the existing revenue-at-risk and segment outputs.
+
+Risk bands are assigned using these thresholds:
+
+| Churn probability | Risk band |
+|---|---|
+| 0.40 or higher | High |
+| 0.20 to below 0.40 | Medium |
+| Below 0.20 | Low |
+
+### Policy retrieval
+
+The Copilot uses the retention policy document through the RAG retrieval pipeline.
+
+The retention policy includes the following offer rules:
+
+- High-risk subscribers with tenure of at least 12 months may receive a 15% loyalty discount on the next three recharges.
+- High-risk subscribers with tenure below 12 months may receive a free add-on pack for two months.
+- High-risk subscribers with at least three failed recharges in the previous six months may receive an auto-renew setup call and a seven-day grace extension instead of a discount.
+- Medium- and low-risk subscribers do not receive an automatic retention offer under the simplified Copilot rules.
+
+The retrieved policy context is passed to the LLM to generate a recommendation.
+
+### Structured retention briefs
+
+A Pydantic model named `RetentionBrief` validates the generated brief.
+
+The validation checks include the subscriber ID, risk band, recommended action, and policy source.
+
+The Copilot also checks that the policy source refers to one of the actual retention policy documents.
+
+### Retention Copilot results
+
+The Copilot processed all 15 subscribers from:
+
+`Project/outputs/retention_priority.csv`
+
+**Summary:**
+
+| Metric | Result |
+|---|---:|
+| Total briefs generated | 15 |
+| Valid briefs | 15 |
+| High-risk subscribers | 14 |
+| Medium-risk subscribers | 1 |
+| Low-risk subscribers | 0 |
+
+### Recommended actions
+
+| Recommended action | Subscribers |
+|---|---:|
+| Auto-renew setup call and 7-day grace extension | 4 |
+| 15% loyalty discount on next three recharges | 4 |
+| Free add-on pack for two months | 6 |
+| No retention offer; continue monitoring | 1 |
+| **Total** | **15** |
+
+All 15 generated briefs passed the Pydantic validation checks.
+
+The final output was saved as:
+
+`Project/outputs/retention_briefs.jsonl`
+
+The JSONL file contains 15 records, each with a unique subscriber ID and the required structured fields.
+
+### Operational eligibility considerations
+
+The Retention Copilot demonstrates the recommendation workflow using the policy rules implemented in the mock LLM.
+
+However, the current implementation does not fully integrate every operational eligibility condition from the complete retention policy. In particular, accepted-offer history within the previous 180 days, existing active offers, coupon conflicts, closure requests, retention-desk approval, and offer logging are not all enforced through live operational data checks.
+
+These conditions must be checked before recommendations are converted into actual customer offers.
+
+---
+
+# 22. Project Structure
+
+The main project files and generated outputs are organised as follows:
 
 ```text
 TATA_Capstone_masai/
@@ -920,7 +1380,12 @@ TATA_Capstone_masai/
 │   │   ├── test_scores.csv
 │   │   ├── kmeans_metrics.csv
 │   │   ├── segments.csv
-│   │   └── retention_priority.csv
+│   │   ├── spend_model_comparison.csv
+│   │   ├── retention_priority.csv
+│   │   ├── ticket_classification.csv
+│   │   ├── ticket_extractions.jsonl
+│   │   ├── rag_eval.csv
+│   │   └── retention_briefs.jsonl
 │   │
 │   ├── sql/
 │   │   └── queries.sql
@@ -929,6 +1394,7 @@ TATA_Capstone_masai/
 │   ├── clean_subscribers.py
 │   ├── clean_recharges.py
 │   ├── run_queries.py
+│   ├── features.py
 │   ├── build_modeling_table.py
 │   ├── preprocess_data.py
 │   ├── compare_models.py
@@ -941,50 +1407,84 @@ TATA_Capstone_masai/
 │   ├── spend_prediction.py
 │   ├── coefficient_stability.py
 │   ├── revenue_at_risk.py
+│   ├── mock_llm.py
+│   ├── llm_client.py
+│   ├── test_llm_client.py
+│   ├── classify_tickets.py
+│   ├── extract_tickets.py
+│   ├── rag_pipeline.py
+│   ├── copilot.py
 │   └── tataplay.db
 │
 └── README.md
 ```
 
+The five policy text documents are also required by the RAG pipeline and should remain available in their configured project data location.
+
 ---
 
-# 18. Technologies Used
+# 23. Technologies Used
+
+### Data preparation and analysis
 
 - Python
 - Pandas
 - NumPy
 - SQLite
 - SQL
+
+### Machine learning
+
 - Scikit-learn
 - Joblib
-- VS Code
+
+### LLM and structured output
+
+- LangChain Core
+- Pydantic
+- Requests
+- Offline mock LLM
+- Optional OpenRouter API integration
+
+### Retrieval-Augmented Generation
+
+- ChromaDB
+- Sentence Transformers
+- `all-MiniLM-L6-v2` embedding model
+
+### Development environment
+
+- Visual Studio Code
+- PowerShell
+- Python virtual environment
 - GitHub
 
-## 19. How to Run the Project
+---
+
+# 24. How to Run the Project
 
 Run the Python scripts from the project root directory.
 
+Activate the virtual environment before running the scripts.
+
 ### Install required libraries
 
+The project uses the following main dependencies:
+
 ```powershell
-py -m pip install pandas numpy scikit-learn joblib
+py -m pip install pandas numpy scikit-learn joblib requests langchain-core pydantic chromadb sentence-transformers
 ```
 
-### Run the data audit and cleaning
+### Part A – Data audit, cleaning and SQL
 
 ```powershell
 py Project/audit_raw.py
 py Project/clean_subscribers.py
 py Project/clean_recharges.py
-```
-
-### Run SQL analysis
-
-```powershell
 py Project/run_queries.py
 ```
 
-### Run the machine learning workflow
+### Part B – Churn modelling
 
 ```powershell
 py Project/build_modeling_table.py
@@ -995,7 +1495,7 @@ py Project/evaluate_cost.py
 py Project/finalize_model.py
 ```
 
-### Run Part C – Customer segmentation and regression
+### Part C – Customer segmentation and regression
 
 ```powershell
 py Project/cluster_analysis.py
@@ -1006,13 +1506,94 @@ py Project/coefficient_stability.py
 py Project/revenue_at_risk.py
 ```
 
-The Part C revenue-at-risk script uses the churn scores and segment assignments generated by the earlier workflows. Therefore, complete the Part B scoring and Part C segmentation steps before running it.
+The Part C revenue-at-risk script uses the churn scores and segment assignments generated by the earlier workflows. Complete the required Part B scoring and Part C segmentation steps before running it.
+
+### Part D – LLM applications and RAG
+
+```powershell
+py Project/test_llm_client.py
+py Project/classify_tickets.py
+py Project/extract_tickets.py
+py Project/rag_pipeline.py
+py Project/copilot.py
+```
+
+The Retention Copilot depends on the previously generated churn model, retention-priority list, segment assignments, policy documents, and RAG components. Complete Parts A, B, and C before running it.
+
+The default LLM configuration uses the offline mock, so a live API key is not required for the demonstrated workflow.
 
 ---
 
-# 20. Final Conclusion
+# 25. Limitations and Future Improvements
 
-This project demonstrates an end-to-end subscriber analytics and churn prediction workflow, beginning with raw data auditing and cleaning and progressing through SQL analysis, feature engineering, preprocessing, classification, customer segmentation, regression modelling, revenue-at-risk estimation, explainability, and model persistence.
+The project demonstrates a complete analytics and LLM workflow, but several limitations should be considered before using it in a real subscriber-retention operation.
+
+### 25.1 Synthetic dataset
+
+The project uses a supplied dataset with synthetic or generated characteristics. Model performance on this dataset does not guarantee the same performance on real TATA Play customer data.
+
+Future work should validate the models on real operational data and monitor performance over time.
+
+### 25.2 Fixed prediction date
+
+The churn model uses a fixed prediction cutoff of 31 March 2026.
+
+The project does not include repeated time-based backtesting or monitoring for changes in subscriber behaviour. Future versions should use multiple historical prediction windows and evaluate concept drift.
+
+### 25.3 Retrospective revenue-at-risk analysis
+
+The revenue-at-risk shortlist uses held-out test subscribers whose actual churn outcomes are already known.
+
+It demonstrates how churn probabilities, predicted recharge values, and customer segments can be combined. It is not a prospective evaluation of future subscribers.
+
+A future implementation should generate priorities using a genuinely unseen future period.
+
+### 25.4 Mock LLM limitations
+
+The LLM workflow was tested using a deterministic offline mock.
+
+The mock is useful for testing request handling, retry behaviour, prompts, structured outputs, and pipeline integration. However, it does not reproduce the full variation, hallucinations, latency, API costs, or failure behaviour of a production LLM service.
+
+Live API evaluation would be required before deployment.
+
+### 25.5 RAG document coverage and retrieval threshold
+
+The RAG system uses five policy documents and a relatively small document collection.
+
+The similarity threshold of 0.32 was evaluated on the supplied questions. Some unanswerable questions had similarity scores relatively close to the threshold, so additional testing would be needed to balance incorrect answers against unnecessary fallback responses.
+
+Chunk boundaries can also create duplicated fragments in retrieved context.
+
+Future work could improve document structure, test additional chunking strategies, and evaluate retrieval using a larger set of answerable and unanswerable questions.
+
+### 25.6 Retention offer eligibility
+
+The Retention Copilot implements the main recommendation rules but does not enforce every operational restriction in the full policy.
+
+Before real offers are made, the system should check:
+
+- Whether the subscriber accepted an offer in the previous 180 days.
+- Whether another retention offer is already active.
+- Whether a coupon is already applied.
+- Whether the subscriber has requested closure.
+- Whether the retention desk has approved the offer.
+- Whether the offer has been logged with the required subscriber ID, offer type, and reason.
+
+These checks require reliable operational data and should be enforced before any offer is issued.
+
+### 25.7 Revenue prediction assumptions
+
+The recharge prediction model is trained on non-churned subscribers and is applied in the revenue-at-risk workflow to estimate potential next-cycle recharge value.
+
+This is an estimate based on the available synthetic data and modelling assumptions. It should not be treated as guaranteed future revenue.
+
+Future work should validate the estimates against actual future recharge outcomes.
+
+---
+
+# 26. Final Conclusion
+
+This project demonstrates an end-to-end subscriber analytics and churn prediction workflow, beginning with raw data auditing and cleaning and progressing through SQL analysis, feature engineering, preprocessing, classification, customer segmentation, regression modelling, revenue-at-risk estimation, explainability, model persistence, ticket classification, structured extraction, RAG, and a Retention Copilot.
 
 ### Key project outcomes
 
@@ -1048,8 +1629,29 @@ This project demonstrates an end-to-end subscriber analytics and churn predictio
 - Identified the 15 highest revenue-at-risk subscribers.
 - Calculated INR 8,716.53 in combined estimated revenue at risk for this shortlist.
 
+**LLM ticket classification and extraction**
+
+- Evaluated weak, zero-shot, and few-shot prompting.
+- Achieved 97.26% few-shot ticket classification accuracy across 146 readable tickets.
+- Extracted structured information from 150 tickets.
+- Validated 118 records on the first attempt and recovered another 28 after retry.
+
+**Retrieval-Augmented Generation**
+
+- Built a policy retrieval pipeline using five policy documents.
+- Achieved 12/12 top-1 retrieval accuracy on answerable evaluation questions.
+- Returned fallback responses for all four unanswerable questions.
+- Compared standard and smaller document chunk configurations.
+
+**Retention Copilot**
+
+- Combined subscriber data, churn probabilities, customer segments, policy retrieval, and structured LLM output.
+- Generated 15 retention briefs.
+- Validated all 15 briefs successfully.
+- Recommended actions based on risk band, tenure, and failed recharge activity.
+
 The final selected churn model is a tuned Random Forest classifier with a probability threshold of 0.30.
 
-The project demonstrates how data science can support retention decisions by identifying subscribers at risk, understanding customer segments, estimating future recharge value, and helping the retention team prioritise its efforts.
+Overall, the project demonstrates how data science and LLM-based workflows can support subscriber retention decisions by identifying customers at risk, understanding customer segments, estimating potential revenue impact, classifying support tickets, retrieving policy information, and preparing prioritised retention recommendations.
 
-**Overall, the project provides a data-driven approach to improving subscriber retention and reducing the potential financial impact of churn.**
+The project provides a foundation for a more complete retention decision-support system, subject to validation on real operational data and implementation of the remaining production eligibility and approval checks.
