@@ -2,9 +2,9 @@
 
 ## 1. Project Overview
 
-This project analyses TATA Play subscriber data to identify customers who are likely to churn. It uses data auditing, data cleaning, SQL analysis, machine learning, model evaluation, and business cost optimisation.
+This project analyses TATA Play subscriber data to identify customers who are likely to churn. It uses data auditing, data cleaning, SQL analysis, machine learning, customer segmentation, regression modelling, and business cost optimisation.
 
-The objective is to help the retention team identify high-risk subscribers and prioritise proactive retention calls and offers.
+The objective is to help the retention team identify high-risk subscribers, understand customer behaviour, estimate potential revenue at risk, and prioritise proactive retention calls and offers.
 
 **Project objective:** Predict whether a subscriber will churn in April 2026 using information available as of 31 March 2026.
 
@@ -573,7 +573,323 @@ All Task 7 verification checks passed successfully.
 
 ---
 
-# 13. Project Structure
+# PART C – CUSTOMER SEGMENTATION, REGRESSION AND REVENUE AT RISK
+
+## 13. Task 1 – K-Means Customer Segmentation
+
+K-Means clustering was used to group subscribers based on their tenure, viewing behaviour, and monthly recharge amount.
+
+### Features used
+
+Exactly three numeric features were used:
+
+- `tenure_months`
+- `hours_watched_per_week`
+- `monthly_recharge_inr`
+
+All 2,400 cleaned subscribers were included.
+
+The features were standardised using `StandardScaler` before clustering.
+
+### Choosing the number of clusters
+
+K-Means was evaluated for K values from 2 to 8 using:
+
+- Inertia
+- Silhouette score
+
+The model used `n_init=10` and `random_state=42`.
+
+| K | Inertia | Silhouette score |
+|---:|---:|---:|
+| 2 | 3728.219 | 0.420 |
+| 3 | 2812.958 | 0.346 |
+| 4 | 2193.933 | 0.340 |
+| 5 | 1781.092 | 0.343 |
+| 6 | 1502.476 | 0.344 |
+| 7 | 1292.830 | 0.364 |
+| 8 | 1191.417 | 0.336 |
+
+### Cluster selection
+
+K=2 achieved the highest silhouette score, indicating stronger average separation between two broad groups.
+
+However, the inertia curve showed a useful elbow around K=4. Four clusters provide more actionable customer segments for retention and marketing activities.
+
+Therefore, **K=4 was selected** based on the elbow pattern and business interpretability rather than relying on one metric alone.
+
+The evaluation results were saved in:
+
+`Project/outputs/kmeans_metrics.csv`
+
+## 14. Task 2 – Cluster Profiling, Naming and Assignment
+
+The four clusters were profiled using average tenure, weekly viewing hours, monthly recharge amount, and churn rate.
+
+### Cluster profiles
+
+| Segment ID | Subscribers | Mean tenure (months) | Weekly viewing hours | Monthly recharge (INR) | Churn rate |
+|---:|---:|---:|---:|---:|---:|
+| 0 | 593 | 23.58 | 7.08 | 301.33 | 22.43% |
+| 1 | 543 | 34.16 | 22.24 | 559.73 | 13.44% |
+| 2 | 480 | 34.20 | 33.64 | 942.32 | 10.62% |
+| 3 | 784 | 6.32 | 14.85 | 513.51 | 32.78% |
+
+### Business segment names and recommended actions
+
+**Segment 0 – Budget Light Viewers**
+
+- Lowest average recharge and viewing activity.
+- Suitable for affordable add-on packs and targeted content bundles.
+
+**Segment 1 – Loyal Mainstream**
+
+- Long tenure with moderate viewing and recharge activity.
+- Suitable for loyalty benefits, renewal incentives, and relevant content offers.
+
+**Segment 2 – Premium Engaged**
+
+- Highest average recharge and viewing activity.
+- Lowest churn rate among the four segments.
+- Suitable for premium service, exclusive content, and loyalty protection.
+
+**Segment 3 – At-Risk New Subscribers**
+
+- Lowest average tenure and highest churn rate.
+- Should receive priority for onboarding calls, early engagement, and renewal incentives.
+
+### New subscriber assignment
+
+A hypothetical subscriber was tested using:
+
+| Feature | Value |
+|---|---:|
+| Tenure | 4 months |
+| Weekly viewing hours | 15 |
+| Monthly recharge | INR 520 |
+
+The new subscriber was standardised using the fitted scaler and assigned to the nearest cluster.
+
+| Segment | Distance |
+|---|---:|
+| Budget Light Viewers | 1.7083 |
+| Loyal Mainstream | 2.0937 |
+| Premium Engaged | 3.1170 |
+| At-Risk New Subscribers | 0.1529 |
+
+The nearest cluster was Segment 3 – At-Risk New Subscribers.
+
+The `KMeans.predict()` result also assigned the subscriber to Segment 3. Both assignment methods agreed.
+
+### Segment assignment output
+
+The segment labels were saved in:
+
+`Project/outputs/segments.csv`
+
+The file contains 2,400 subscribers.
+
+| Segment | Subscribers |
+|---|---:|
+| At-Risk New Subscribers | 784 |
+| Budget Light Viewers | 593 |
+| Loyal Mainstream | 543 |
+| Premium Engaged | 480 |
+
+Subscriber IDs were checked for uniqueness, and all subscribers received a segment label.
+
+## 15. Task 3 – Multicollinearity and Spend Prediction
+
+### 15.1 Correlation analysis
+
+Correlation analysis was performed to identify relationships among subscriber viewing features.
+
+The following strong correlations were observed:
+
+| Feature pair | Correlation |
+|---|---:|
+| hours_watched_per_week and hd_hours_per_week | 0.979 |
+| hours_watched_per_week and sports_hours_per_week | 0.947 |
+| hours_watched_per_week and channels_watched | 0.938 |
+| hd_hours_per_week and sports_hours_per_week | 0.927 |
+| hd_hours_per_week and channels_watched | 0.921 |
+| sports_hours_per_week and channels_watched | 0.891 |
+
+Five feature pairs had an absolute correlation greater than 0.90.
+
+This indicates substantial multicollinearity among several viewing-related variables. These features contain overlapping information, which can make individual regression coefficients difficult to interpret.
+
+### 15.2 Next-cycle recharge prediction
+
+The objective was to predict `next_cycle_recharge_inr` for subscribers who had not churned.
+
+Only subscribers with `churned = 0` were used for model training and evaluation.
+
+**Dataset:**
+
+| Metric | Result |
+|---|---:|
+| Non-churned subscribers | 1,886 |
+| Training rows | 1,508 |
+| Test rows | 378 |
+
+The split used `test_size=0.20` and `random_state=42`.
+
+### Features used
+
+- `monthly_recharge_inr`
+- `tenure_months`
+- `hours_watched_per_week`
+- `hd_hours_per_week`
+- `sports_hours_per_week`
+- `channels_watched`
+- `support_calls_90d`
+
+All models used standardised numeric features.
+
+### Models compared
+
+- Linear Regression
+- Ridge Regression
+- Lasso Regression
+
+Ridge and Lasso hyperparameters were tuned using 5-fold cross-validation with R² as the scoring metric.
+
+The alpha search values were:
+
+`[0.001, 0.01, 0.1, 0.5, 1, 2, 3, 10, 30, 100]`
+
+### Model performance
+
+| Model | Best alpha | CV R² | Test R² | Test MAE | Test RMSE |
+|---|---:|---:|---:|---:|---:|
+| Linear Regression | — | 0.9941 | 0.993 | 20.1567 | 24.7015 |
+| Ridge | 0.01 | 0.9941 | 0.993 | 20.1564 | 24.7010 |
+| Lasso | 0.1 | 0.9941 | 0.993 | 20.1135 | 24.6488 |
+
+All three models achieved very similar performance.
+
+Lasso produced the lowest test MAE and RMSE among the three models.
+
+### Lasso coefficient analysis
+
+The fitted Lasso model produced the following coefficients:
+
+| Feature | Coefficient |
+|---|---:|
+| monthly_recharge_inr | 269.6000 |
+| tenure_months | 0.0000 |
+| hours_watched_per_week | -0.0000 |
+| hd_hours_per_week | 30.9803 |
+| sports_hours_per_week | 23.8672 |
+| channels_watched | 0.0000 |
+| support_calls_90d | -0.9309 |
+
+Lasso uses L1 regularisation, which can shrink less useful or redundant coefficients exactly to zero.
+
+The coefficients for tenure, total viewing hours, and channels watched were reduced to zero. This demonstrates how Lasso can perform feature selection when predictors contain overlapping information.
+
+### 15.3 Coefficient stability experiment
+
+To examine coefficient stability under multicollinearity, five random 80% samples of the training data were created.
+
+Linear Regression and Ridge Regression were fitted on each sample using the standardised features.
+
+The coefficient for `hours_watched_per_week` was compared across the five samples.
+
+| Sample | Linear Regression coefficient | Ridge coefficient |
+|---:|---:|---:|
+| 1 | -5.7315 | 13.2598 |
+| 2 | -1.7122 | 15.5537 |
+| 3 | -4.8386 | 13.5812 |
+| 4 | -7.7364 | 13.0237 |
+| 5 | -4.7335 | 13.7861 |
+
+### Coefficient standard deviation
+
+| Model | Coefficient standard deviation |
+|---|---:|
+| Linear Regression | 1.9451 |
+| Ridge Regression | 0.8955 |
+
+Ridge Regression produced a lower coefficient standard deviation, indicating more stable coefficients across the samples.
+
+This is because Ridge uses L2 regularisation to shrink coefficients and reduce their sensitivity to changes in the training data.
+
+Ridge does not eliminate multicollinearity, but it helps improve coefficient stability.
+
+## 16. Task 4 – Revenue at Risk and Retention Prioritisation
+
+Revenue at risk was estimated by combining:
+
+- Churn probabilities from the selected Random Forest model.
+- Predicted next-cycle recharge amounts from the Ridge regression model.
+- Customer segment labels from K-Means clustering.
+
+### Revenue-at-risk calculation
+
+The calculation used was:
+
+**Revenue at risk = Churn probability × Predicted next-cycle recharge amount**
+
+Subscribers with higher predicted churn probabilities and higher predicted recharge amounts receive higher revenue-at-risk values.
+
+The analysis recreated the Part B test split and trained the selected Ridge model using non-churned training subscribers.
+
+The best Ridge alpha was 0.01.
+
+The revenue-at-risk results were joined with churn scores and customer segments.
+
+### Top 15 retention priorities
+
+| Subscriber ID | Churn probability | Predicted next recharge (INR) | Revenue at risk (INR) | Segment | Actual churned |
+|---|---:|---:|---:|---|---:|
+| TP00798 | 0.82 | 973.55 | 796.00 | Premium Engaged | 1 |
+| TP02346 | 0.73 | 1,012.06 | 735.79 | Premium Engaged | 1 |
+| TP02228 | 0.58 | 1,194.10 | 695.89 | Premium Engaged | 1 |
+| TP00923 | 0.53 | 1,298.76 | 690.81 | Premium Engaged | 1 |
+| TP00986 | 0.70 | 908.66 | 640.20 | At-Risk New Subscribers | 1 |
+| TP00453 | 0.58 | 1,037.07 | 597.15 | At-Risk New Subscribers | 1 |
+| TP00061 | 0.69 | 866.39 | 596.67 | At-Risk New Subscribers | 1 |
+| TP01620 | 0.65 | 893.39 | 583.63 | At-Risk New Subscribers | 1 |
+| TP00188 | 0.66 | 784.09 | 515.33 | Loyal Mainstream | 1 |
+| TP02317 | 0.44 | 1,116.04 | 494.27 | Premium Engaged | 1 |
+| TP01548 | 0.37 | 1,320.75 | 483.71 | Premium Engaged | 0 |
+| TP01015 | 0.40 | 1,195.13 | 480.60 | Premium Engaged | 0 |
+| TP00834 | 0.65 | 726.82 | 473.37 | At-Risk New Subscribers | 1 |
+| TP00447 | 0.44 | 1,059.25 | 469.76 | At-Risk New Subscribers | 0 |
+| TP02113 | 0.75 | 621.59 | 463.35 | Loyal Mainstream | 1 |
+
+### Key findings
+
+- Combined revenue at risk for the top 15 subscribers: **INR 8,716.53**
+- Subscribers who actually churned among the top 15: **12**
+- Percentage who actually churned: **80%**
+
+The results show that high-value subscribers can appear among the highest revenue-at-risk priorities even when their churn probability is not the highest.
+
+The retention team can use this ranking to prioritise customers based on both churn risk and potential revenue impact.
+
+**Important evaluation note:** This priority list was created using test-set subscribers whose actual churn outcomes are already known. It demonstrates the revenue-at-risk calculation and prioritisation method; it is not a forward-looking evaluation of future subscribers.
+
+The final output was saved as:
+
+`Project/outputs/retention_priority.csv`
+
+The CSV contains the following six columns:
+
+- `subscriber_id`
+- `churn_probability`
+- `predicted_next_recharge_inr`
+- `revenue_at_risk_inr`
+- `segment_name`
+- `churned`
+
+The file contains 15 retention-priority records.
+
+---
+
+# 17. Project Structure
 
 ```text
 TATA_Capstone_masai/
@@ -596,15 +912,15 @@ TATA_Capstone_masai/
 │   │   │
 │   │   └── processed/
 │   │       ├── subscribers_clean.csv
-│   │       ├── modeling_table.csv
-│   │       ├── train.csv
-│   │       ├── validation.csv
-│   │       └── test.csv
+│   │       └── modelling datasets and splits
 │   │
 │   ├── outputs/
 │   │   ├── preprocessor.joblib
 │   │   ├── churn_model.joblib
-│   │   └── test_scores.csv
+│   │   ├── test_scores.csv
+│   │   ├── kmeans_metrics.csv
+│   │   ├── segments.csv
+│   │   └── retention_priority.csv
 │   │
 │   ├── sql/
 │   │   └── queries.sql
@@ -619,6 +935,12 @@ TATA_Capstone_masai/
 │   ├── tune_models.py
 │   ├── evaluate_cost.py
 │   ├── finalize_model.py
+│   ├── cluster_analysis.py
+│   ├── profile_clusters.py
+│   ├── correlation_analysis.py
+│   ├── spend_prediction.py
+│   ├── coefficient_stability.py
+│   ├── revenue_at_risk.py
 │   └── tataplay.db
 │
 └── README.md
@@ -626,7 +948,7 @@ TATA_Capstone_masai/
 
 ---
 
-# 14. Technologies Used
+# 18. Technologies Used
 
 - Python
 - Pandas
@@ -638,7 +960,7 @@ TATA_Capstone_masai/
 - VS Code
 - GitHub
 
-## 15. How to Run the Project
+## 19. How to Run the Project
 
 Run the Python scripts from the project root directory.
 
@@ -673,27 +995,61 @@ py Project/evaluate_cost.py
 py Project/finalize_model.py
 ```
 
-The modelling and evaluation scripts use the prepared datasets and generate the model and scoring outputs.
+### Run Part C – Customer segmentation and regression
+
+```powershell
+py Project/cluster_analysis.py
+py Project/profile_clusters.py
+py Project/correlation_analysis.py
+py Project/spend_prediction.py
+py Project/coefficient_stability.py
+py Project/revenue_at_risk.py
+```
+
+The Part C revenue-at-risk script uses the churn scores and segment assignments generated by the earlier workflows. Therefore, complete the Part B scoring and Part C segmentation steps before running it.
 
 ---
 
-# 16. Final Conclusion
+# 20. Final Conclusion
 
-This project demonstrates an end-to-end subscriber churn prediction workflow, beginning with raw data auditing and cleaning and progressing through SQL analysis, feature engineering, preprocessing, model comparison, cross-validation, threshold optimisation, explainability, and model persistence.
+This project demonstrates an end-to-end subscriber analytics and churn prediction workflow, beginning with raw data auditing and cleaning and progressing through SQL analysis, feature engineering, preprocessing, classification, customer segmentation, regression modelling, revenue-at-risk estimation, explainability, and model persistence.
 
-The final selected model is a tuned Random Forest classifier with a probability threshold of 0.30.
+### Key project outcomes
 
-It achieved:
+**Data preparation and SQL analysis**
 
-- Validation business cost: INR 53,100
-- Test accuracy: 0.800
-- Test precision: 0.525
-- Test recall: 0.718
-- Test F1-score: 0.607
-- Test business cost: INR 54,900
+- Audited and cleaned 2,400 subscriber records.
+- Cleaned 12,985 recharge records.
+- Built a SQLite database and completed four SQL analyses.
 
-The model identifies subscribers who may be at risk of churn and provides a prioritisation tool for the retention team.
+**Churn prediction**
 
-The feature importance results indicate that support calls, recharge recency, tenure, and recharge activity are useful signals for identifying churn risk.
+- Compared Logistic Regression, Decision Tree, and Random Forest.
+- Selected a tuned Random Forest using validation business cost.
+- Achieved test accuracy of 0.800, recall of 0.718, and F1-score of 0.607.
+- Reduced test business cost by approximately 55.6% compared with taking no action.
+
+**Customer segmentation**
+
+- Used K-Means with four customer segments.
+- Identified Budget Light Viewers, Loyal Mainstream, Premium Engaged, and At-Risk New Subscribers.
+- Assigned all 2,400 subscribers to a segment.
+
+**Recharge prediction and regularisation**
+
+- Compared Linear Regression, Ridge, and Lasso.
+- Achieved test R² of approximately 0.993.
+- Found that Ridge produced more stable coefficients than ordinary Linear Regression in the stability experiment.
+- Observed that Lasso reduced some correlated feature coefficients to zero.
+
+**Revenue at risk**
+
+- Combined churn probabilities, predicted next-cycle recharge amounts, and customer segments.
+- Identified the 15 highest revenue-at-risk subscribers.
+- Calculated INR 8,716.53 in combined estimated revenue at risk for this shortlist.
+
+The final selected churn model is a tuned Random Forest classifier with a probability threshold of 0.30.
+
+The project demonstrates how data science can support retention decisions by identifying subscribers at risk, understanding customer segments, estimating future recharge value, and helping the retention team prioritise its efforts.
 
 **Overall, the project provides a data-driven approach to improving subscriber retention and reducing the potential financial impact of churn.**
